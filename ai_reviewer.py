@@ -1,15 +1,16 @@
-"""AI-powered code review using Claude via the Anthropic API."""
+"""AI-powered code review using OpenRouter via Anthropic library."""
 import json
+import os
 from pathlib import Path
 from dataclasses import dataclass
 from typing import Optional
 
 try:
-    import anthropic
+    from anthropic import Anthropic
 except ImportError:
-    anthropic = None
+    Anthropic = None
 
-from config import ANTHROPIC_API_KEY, ANTHROPIC_MODEL, REVIEW_CATEGORIES
+from config import OPENROUTER_BASE_URL, OPENROUTER_API_KEY, REVIEW_MODEL, REVIEW_CATEGORIES
 from code_analyzer import CodeIssue
 
 
@@ -33,19 +34,19 @@ class ReviewResult:
 
 
 class AIReviewer:
-    """Sends code diffs to Claude for review and returns structured feedback."""
+    """Sends code diffs to OpenRouter for review and returns structured feedback."""
 
-    def __init__(self, api_key: str | None = None, model: str = ANTHROPIC_MODEL):
-        if anthropic is None:
+    def __init__(self, api_key: str | None = None, model: str = REVIEW_MODEL):
+        if Anthropic is None:
             raise ImportError("anthropic package not installed. Run: pip install anthropic")
-        self.api_key = api_key or ANTHROPIC_API_KEY
+        self.api_key = api_key or OPENROUTER_API_KEY
         if not self.api_key:
-            raise ValueError("ANTHROPIC_API_KEY is not set. Add it to .env or environment.")
-        self.client = anthropic.Anthropic(api_key=self.api_key)
+            raise ValueError("OPENROUTER_API_KEY is not set. Add it to .env or environment.")
+        self.client = Anthropic(base_url=OPENROUTER_BASE_URL, auth_token=self.api_key)
         self.model = model
 
     def review_diff(self, file_path: str, diff: str, language: str = "python") -> ReviewResult:
-        """Review a single file's diff using Claude + static analysis."""
+        """Review a single file's diff using OpenRouter + static analysis."""
         from code_analyzer import analyze_file
 
         path = Path(file_path)
@@ -75,9 +76,13 @@ class AIReviewer:
                 max_tokens=2000,
                 temperature=0,
                 system=system_prompt,
-                messages=[{"role": "user", "content": user_prompt}],
+                messages=[
+                    {"role": "user", "content": user_prompt},
+                ],
             )
-            content = response.content[0].text if response.content else "{}"
+            content = "".join(
+                block.text for block in response.content if getattr(block, "type", None) == "text"
+            ) or "{}"
 
             try:
                 parsed = json.loads(content)
@@ -91,7 +96,7 @@ class AIReviewer:
 
             ai_comments = parsed.get("comments", [])
             summary = parsed.get("summary", "No summary provided.")
-            tokens_used = response.usage.output_tokens if hasattr(response, "usage") else None
+            tokens_used = response.usage.output_tokens if hasattr(response, "usage") and response.usage else None
 
         except Exception as exc:
             ai_comments = [{"category": "bug", "severity": "high",

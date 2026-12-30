@@ -5,9 +5,10 @@ from pathlib import Path
 PROJECT = Path(__file__).parent.resolve()
 CACHE_DB = PROJECT / "review_cache.db"
 
-# Anthropic API key — set via environment variable or .env file
-ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
-ANTHROPIC_MODEL = "claude-sonnet-5-6"
+# OpenRouter settings — read from .env (OPENROUTER_API_KEY, REVIEW_MODEL)
+OPENROUTER_BASE_URL = "https://openrouter.ai/api"
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
+REVIEW_MODEL = os.getenv("REVIEW_MODEL", "openai/gpt-4o-mini")
 
 # Review settings
 MAX_FILE_SIZE_KB = 500

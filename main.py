@@ -57,9 +57,9 @@ def cmd_review(args):
     print(f"\n{diff_result.summary}\n")
 
     # Initialize AI reviewer
-    api_key = os.getenv("ANTHROPIC_API_KEY")
+    api_key = os.getenv("OPENROUTER_API_KEY")
     if not api_key:
-        print("Warning: ANTHROPIC_API_KEY not set. Set it in environment or create .env file.")
+        print("Warning: OPENROUTER_API_KEY not set. Set it in environment or create .env file.")
         print("Continuing with static analysis only...")
 
     reviewer = AIReviewer(api_key=api_key) if api_key else None

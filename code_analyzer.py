@@ -1,11 +1,8 @@
 """AST-based static code analyzer for bugs and code quality issues."""
 import ast
-import sys
 from pathlib import Path
 from dataclasses import dataclass
 from typing import Optional
-
-from config import MAX_FILE_SIZE_KB, SUPPORTED_EXTENSIONS
 
 
 @dataclass
@@ -36,12 +33,17 @@ class PythonAnalyzer(ast.NodeVisitor):
         self.filename = filename
         self.source = source
         self.issues: list[CodeIssue] = []
-        self._imported_names: set[str] = set()
-        self._defined_names: set[str] = set()
+        # track (name, lineno, col_offset) for imports
+        self._imported_names: dict[str, tuple[int, int]] = {}
+        # track (name, lineno, col_offset) for defined variables
+        self._defined_vars: dict[str, tuple[int, int]] = {}
+        # track names that are actually loaded/used
+        self._used_names: set[str] = set()
 
     def run(self, tree: ast.AST) -> list[CodeIssue]:
         self.visit(tree)
         self._check_unused_imports()
+        self._check_unused_variables()
         return self.issues
 
     def _add(self, node, category, severity, message, suggestion=None):
@@ -54,59 +56,69 @@ class PythonAnalyzer(ast.NodeVisitor):
             suggestion=suggestion,
         ))
 
+    def _add_at(self, lineno: int, col_offset: int, category, severity, message, suggestion=None):
+        """Add issue at specific location without an AST node."""
+        self.issues.append(CodeIssue(
+            category=category,
+            severity=severity,
+            line=lineno,
+            column=col_offset,
+            message=message,
+            suggestion=suggestion,
+        ))
+
     def visit_Import(self, node):
         for alias in node.names:
-            self._imported_names.add(alias.asname or alias.name.split(".")[0])
+            name = alias.asname or alias.name.split(".")[0]
+            self._imported_names[name] = (node.lineno, node.col_offset)
         self.generic_visit(node)
 
     def visit_ImportFrom(self, node):
         for alias in node.names:
-            self._imported_names.add(alias.asname or alias.name)
+            name = alias.asname or alias.name
+            self._imported_names[name] = (node.lineno, node.col_offset)
         self.generic_visit(node)
 
     def visit_FunctionDef(self, node):
-        self._defined_names.add(node.name)
+        self._defined_vars[node.name] = (node.lineno, node.col_offset)
         self.generic_visit(node)
 
     def visit_AsyncFunctionDef(self, node):
-        self._defined_names.add(node.name)
+        self._defined_vars[node.name] = (node.lineno, node.col_offset)
         self.generic_visit(node)
 
     def visit_Assign(self, node):
         for target in node.targets:
             if isinstance(target, ast.Name):
-                self._defined_names.add(target.id)
+                self._defined_vars[target.id] = (target.lineno, target.col_offset)
+            elif isinstance(target, ast.Tuple):
+                for elt in target.elts:
+                    if isinstance(elt, ast.Name):
+                        self._defined_vars[elt.id] = (elt.lineno, elt.col_offset)
         self.generic_visit(node)
 
     def visit_Name(self, node):
         if isinstance(node.ctx, ast.Load):
-            self._defined_names.add(node.id)
+            self._used_names.add(node.id)
         self.generic_visit(node)
 
     # --- Issue checks ---
 
-    def _check_bare_return(self, node):
-        """Flag bare return statements in non-void contexts."""
-        for child in ast.walk(node):
-            if isinstance(child, ast.Return) and child.value is None:
-                # Only flag if inside a function that returns values elsewhere —
-                # keep it simple: just note bare returns as style
-                self._add(child, "style", "low",
-                          "Bare return statement (returns None)",
-                          suggestion="Consider returning an explicit value or removing the return")
-
     def _check_unused_imports(self):
         """Flag imported names that are never used in the source."""
-        tree = ast.parse(self.source)
-        used_names: set[str] = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Name):
-                used_names.add(node.id)
-        for name in self._imported_names:
-            if name not in used_names:
-                self._add(ast.Name(id=name, ctx=ast.Load()), "maintainability", "low",
+        for name, (lineno, col_offset) in self._imported_names.items():
+            if name not in self._used_names:
+                self._add_at(lineno, col_offset, "maintainability", "low",
                           f"Unused import: {name}",
                           suggestion=f"Remove unused import '{name}'")
+
+    def _check_unused_variables(self):
+        """Flag local variables that are assigned but never read."""
+        for name, (lineno, col_offset) in self._defined_vars.items():
+            if name not in self._used_names and not name.startswith("_"):
+                self._add_at(lineno, col_offset, "maintainability", "low",
+                          f"Unused variable: {name}",
+                          suggestion=f"Remove unused variable '{name}' or prefix with '_'")
 
     def visit_Try(self, node):
         """Flag bare except clauses."""
@@ -137,6 +149,7 @@ def analyze_file(path: Path) -> list[CodeIssue]:
 
 def analyze_directory(root: Path, extensions: set[str] | None = None) -> dict[str, list[CodeIssue]]:
     """Analyze all supported files under a directory."""
+    from config import MAX_FILE_SIZE_KB, SUPPORTED_EXTENSIONS
     extensions = extensions or SUPPORTED_EXTENSIONS
     results: dict[str, list[CodeIssue]] = {}
     for path in root.rglob("*"):
