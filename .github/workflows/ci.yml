@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  test:
+    name: Test (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[dev]
+
+      - name: Run tests
+        run: pytest -v
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@v4
+        if: matrix.python-version == '3.11'
+        with:
+          files: ./coverage.xml
+          flags: unittests
+
+  lint:
+    name: Lint & Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[dev]
+
+      - name: Check formatting (black)
+        run: black --check --diff .
+
+      - name: Check linting (ruff)
+        run: ruff check .
+
+      - name: Type check (mypy)
+        run: mypy .
+
+  review:
+    name: Self Code Review
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[dev]
+
+      - name: Run self-review on PR changes
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          if [ -n "$OPENROUTER_API_KEY" ]; then
+            python main.py review --base origin/${{ github.base_ref }} --format json > review_results.json
+            echo "## Code Review Results" >> $GITHUB_STEP_SUMMARY
+            python -c "
+import json
+with open('review_results.json') as f:
+    data = json.load(f)
+total_files = len(data)
+total_static = sum(len(r['static_issues']) for r in data)
+total_ai = sum(len(r['ai_comments']) for r in data)
+print(f'- Files reviewed: {total_files}')
+print(f'- Static issues: {total_static}')
+print(f'- AI comments: {total_ai}')
+for r in data:
+    if r['static_issues'] or r['ai_comments']:
+        print(f'### {r[\"file_path\"]}')
+        for issue in r['static_issues']:
+            print(f'- [{issue[\"severity\"].upper()}] {issue[\"category\"]}: {issue[\"message\"]} (line {issue[\"line\"]})')
+        for c in r['ai_comments']:
+            print(f'- [{c[\"severity\"].upper()}] {c.get(\"category\", \"general\")}: {c[\"message\"]} (line {c.get(\"line\", \"?\")})')
+" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "Skipping AI review (no OPENROUTER_API_KEY secret)"
+            python main.py review --base origin/${{ github.base_ref }} --format text
+          fi

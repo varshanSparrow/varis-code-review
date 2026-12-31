@@ -1,8 +1,8 @@
 """Formats code review results into text, JSON, or HTML output."""
 from pathlib import Path
 from typing import List
-from ai_reviewer import ReviewResult
-from code_analyzer import CodeIssue
+from varis_code_review.ai_reviewer import ReviewResult
+from varis_code_review.code_analyzer import CodeIssue
 
 
 def format_text(results: List[ReviewResult]) -> str:

@@ -1,18 +1,48 @@
-__pycache__/
-*.py[c]
-*.pyo
-*.pyd
-.Python
-.env
+# Virtual environment
 .venv/
 venv/
 env/
-varis.db
-varis.log
-*.log
-dist/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# Build / dist
 build/
+dist/
 *.egg-info/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
 .DS_Store
 Thumbs.db
-cache/
+
+# Generated reports
+review_results.json
+review_results.html
+review_results.txt
+
+# Environment
+.env
+.env.local
+
+# Database
+*.db
+*.sqlite
+
+# Logs
+*.log
+
+# Test coverage
+htmlcov/
+.coverage
+coverage.xml
+.pytest_cache/

@@ -1,17 +1,15 @@
 """AI-powered code review using OpenRouter via Anthropic library."""
 import json
-import os
 from pathlib import Path
 from dataclasses import dataclass
-from typing import Optional
 
 try:
     from anthropic import Anthropic
 except ImportError:
     Anthropic = None
 
-from config import OPENROUTER_BASE_URL, OPENROUTER_API_KEY, REVIEW_MODEL, REVIEW_CATEGORIES
-from code_analyzer import CodeIssue
+from varis_code_review.config import OPENROUTER_BASE_URL, OPENROUTER_API_KEY, REVIEW_MODEL, REVIEW_CATEGORIES
+from varis_code_review.code_analyzer import CodeIssue
 
 
 @dataclass
@@ -74,7 +72,6 @@ class AIReviewer:
             response = self.client.messages.create(
                 model=self.model,
                 max_tokens=2000,
-                temperature=0,
                 system=system_prompt,
                 messages=[
                     {"role": "user", "content": user_prompt},

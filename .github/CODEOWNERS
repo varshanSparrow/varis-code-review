@@ -1,0 +1,9 @@
+# Global owners
+* @varshanSparrow
+
+# Documentation
+*.md @varshanSparrow
+
+# Configuration
+pyproject.toml @varshanSparrow
+.github/ @varshanSparrow

@@ -2,7 +2,6 @@
 import ast
 from pathlib import Path
 from dataclasses import dataclass
-from typing import Optional
 
 
 @dataclass
@@ -37,6 +36,8 @@ class PythonAnalyzer(ast.NodeVisitor):
         self._imported_names: dict[str, tuple[int, int]] = {}
         # track (name, lineno, col_offset) for defined variables
         self._defined_vars: dict[str, tuple[int, int]] = {}
+        # track (name, lineno, col_offset) for module-level constants (likely exported)
+        self._module_constants: dict[str, tuple[int, int]] = {}
         # track names that are actually loaded/used
         self._used_names: set[str] = set()
 
@@ -79,22 +80,26 @@ class PythonAnalyzer(ast.NodeVisitor):
             self._imported_names[name] = (node.lineno, node.col_offset)
         self.generic_visit(node)
 
-    def visit_FunctionDef(self, node):
-        self._defined_vars[node.name] = (node.lineno, node.col_offset)
-        self.generic_visit(node)
-
-    def visit_AsyncFunctionDef(self, node):
-        self._defined_vars[node.name] = (node.lineno, node.col_offset)
-        self.generic_visit(node)
+    def _is_module_level(self, node: ast.AST) -> bool:
+        """Check if an assignment is at module level (col_offset == 0)."""
+        return getattr(node, "col_offset", 0) == 0
 
     def visit_Assign(self, node):
         for target in node.targets:
             if isinstance(target, ast.Name):
-                self._defined_vars[target.id] = (target.lineno, target.col_offset)
+                # Module-level assignments (constants/config) are often exported
+                # Track separately to avoid false-positive "unused variable" warnings
+                if self._is_module_level(node):
+                    self._module_constants[target.id] = (target.lineno, target.col_offset)
+                else:
+                    self._defined_vars[target.id] = (target.lineno, target.col_offset)
             elif isinstance(target, ast.Tuple):
                 for elt in target.elts:
                     if isinstance(elt, ast.Name):
-                        self._defined_vars[elt.id] = (elt.lineno, elt.col_offset)
+                        if self._is_module_level(node):
+                            self._module_constants[elt.id] = (elt.lineno, target.col_offset)
+                        else:
+                            self._defined_vars[elt.id] = (elt.lineno, target.col_offset)
         self.generic_visit(node)
 
     def visit_Name(self, node):
@@ -119,6 +124,8 @@ class PythonAnalyzer(ast.NodeVisitor):
                 self._add_at(lineno, col_offset, "maintainability", "low",
                           f"Unused variable: {name}",
                           suggestion=f"Remove unused variable '{name}' or prefix with '_'")
+        # Module-level constants (stored in _module_constants) are not flagged as unused
+        # even if not used locally - they may be imported by other modules as config/exports
 
     def visit_Try(self, node):
         """Flag bare except clauses."""
@@ -149,7 +156,7 @@ def analyze_file(path: Path) -> list[CodeIssue]:
 
 def analyze_directory(root: Path, extensions: set[str] | None = None) -> dict[str, list[CodeIssue]]:
     """Analyze all supported files under a directory."""
-    from config import MAX_FILE_SIZE_KB, SUPPORTED_EXTENSIONS
+    from varis_code_review.config import MAX_FILE_SIZE_KB, SUPPORTED_EXTENSIONS
     extensions = extensions or SUPPORTED_EXTENSIONS
     results: dict[str, list[CodeIssue]] = {}
     for path in root.rglob("*"):
